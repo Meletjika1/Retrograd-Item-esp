@@ -206,6 +206,25 @@ local function readChems(model)
 end
 
 -- ===========================
+-- READING KILLS
+-- ===========================
+local startKills = nil
+
+-- Players.<detected name>.playerstats.kills (every step pcall-protected)
+local function readKills()
+    local name = CONFIG.targetName
+    if not name then return nil end
+    local ok, value = pcall(function()
+        local plr = Players:FindFirstChild(name)
+        local stats = plr:FindFirstChild("playerstats")
+        local kills = stats:FindFirstChild("kills")
+        return kills.Value
+    end)
+    if ok and type(value) == "number" then return value end
+    return nil
+end
+
+-- ===========================
 -- RENDER
 -- ===========================
 local ORDER = { "buff_advance", "buff_defend", "buff_focus", "morale", "buff_elite", "flagbuff" }
@@ -219,7 +238,7 @@ local function fmt(n)
     return string.format("%.1f", n)
 end
 
-local function render(effects, chems, teamName)
+local function render(effects, chems, teamName, kills)
     if currentModel then
         local short = string.gsub(teamName, "_team", "")
         title.Text = tostring(CONFIG.targetName) .. " (" .. short .. ")"
@@ -265,6 +284,14 @@ local function render(effects, chems, teamName)
         if #rows == 0 then
             rows[1] = { "No active effects", GRAY }
         end
+    end
+
+    if kills then
+        if startKills == nil then startKills = kills end
+        local text = "Kills: " .. tostring(kills)
+        local gained = kills - startKills
+        if gained > 0 then text = text .. " (+" .. tostring(gained) .. ")" end
+        table.insert(rows, 1, { text, GOLD })
     end
 
     for i = 1, MAX_LINES do
@@ -324,7 +351,8 @@ while true do
                     effects = readEffects(currentModel)
                     chems = readChems(currentModel)
                 end
-                render(effects, chems, currentTeam or "")
+                local kills = readKills()
+                render(effects, chems, currentTeam or "", kills)
             end)
         end
     end
