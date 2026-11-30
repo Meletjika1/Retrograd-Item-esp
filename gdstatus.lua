@@ -26,6 +26,7 @@ local STATUS_EFFECTS = {
     buff_elite   = "Elite",
     flagbuff     = "Flag Buff",
     vanguardbuff = "Bulwarks Hope",
+    ghosted      = "Apparition",
 }
 local MAX_LINES = 18
 
@@ -152,7 +153,7 @@ local function readEffects(model)
 
     for _, obj in ipairs(descendants) do
         local name = obj.Name
-        if STATUS_EFFECTS[name] and obj.ClassName == "StringValue" and not found[name] then
+        if STATUS_EFFECTS[name] and (obj.ClassName == "StringValue" or name == "ghosted") and not found[name] then
             local vOk, value = pcall(function() return obj.Value end)
             found[name] = (vOk and value) or ""
         end
@@ -211,6 +212,25 @@ end
 -- ===========================
 local startKills = nil
 
+local GHOST_DURATION = 20
+local ghostEnd = nil
+local ghostLastKills = nil
+
+local function updateGhost(effects, kills)
+    local now = os.clock()
+    local active = effects.ghosted ~= nil
+    if active then
+        if ghostEnd == nil then
+            ghostEnd = now + GHOST_DURATION
+        elseif kills and ghostLastKills and kills > ghostLastKills then
+            ghostEnd = now + GHOST_DURATION
+        end
+    else
+        ghostEnd = nil
+    end
+    if kills then ghostLastKills = kills end
+end
+
 -- Players.<detected name>.playerstats.kills (every step pcall-protected)
 local function readKills()
     local name = CONFIG.targetName
@@ -228,7 +248,7 @@ end
 -- ===========================
 -- RENDER
 -- ===========================
-local ORDER = { "buff_advance", "buff_defend", "buff_focus", "morale", "buff_elite", "flagbuff", "vanguardbuff" }
+local ORDER = { "buff_advance", "buff_defend", "buff_focus", "morale", "buff_elite", "flagbuff", "vanguardbuff", "ghosted" }
 local WHITE  = Color3.fromRGB(255, 255, 255)
 local GOLD   = Color3.fromRGB(255, 200, 0)
 local ORANGE = Color3.fromRGB(255, 140, 0)
@@ -254,7 +274,13 @@ local function render(effects, chems, teamName, kills)
         for _, key in ipairs(ORDER) do
             if effects[key] ~= nil then
                 local text = STATUS_EFFECTS[key]
-                if effects[key] ~= "" then text = text .. ": " .. tostring(effects[key]) end
+                if key == "ghosted" then
+                    if ghostEnd then
+                        text = text .. "  " .. fmt(math.max(0, ghostEnd - os.clock())) .. "s"
+                    end
+                elseif effects[key] ~= "" then
+                    text = text .. ": " .. tostring(effects[key])
+                end
                 rows[#rows + 1] = { text, WHITE }
             end
         end
@@ -353,6 +379,7 @@ while true do
                     chems = readChems(currentModel)
                 end
                 local kills = readKills()
+                updateGhost(effects, kills)
                 render(effects, chems, currentTeam or "", kills)
             end)
         end
