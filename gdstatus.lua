@@ -25,6 +25,7 @@ local STATUS_EFFECTS = {
     morale       = "Morale",
     buff_elite   = "Elite",
     flagbuff     = "Flag Buff",
+    vanguardbuff = "Bulwarks Hope",
 }
 local MAX_LINES = 18
 
@@ -227,7 +228,7 @@ end
 -- ===========================
 -- RENDER
 -- ===========================
-local ORDER = { "buff_advance", "buff_defend", "buff_focus", "morale", "buff_elite", "flagbuff" }
+local ORDER = { "buff_advance", "buff_defend", "buff_focus", "morale", "buff_elite", "flagbuff", "vanguardbuff" }
 local WHITE  = Color3.fromRGB(255, 255, 255)
 local GOLD   = Color3.fromRGB(255, 200, 0)
 local ORANGE = Color3.fromRGB(255, 140, 0)
