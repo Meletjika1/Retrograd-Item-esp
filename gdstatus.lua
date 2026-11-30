@@ -341,6 +341,312 @@ local function render(effects, chems, teamName, kills)
 end
 
 -- ===========================
+-- TRAP ESP  (F3 = traps on/off, F4 = also show your own team's traps)
+-- ===========================
+local TRAPS = {
+    ["Tin Bomb"] = true,
+    ["Mantrap"] = true,
+    ["Gas Shell"] = true,
+    ["Dynamite Stack"] = true,
+    ["Shotshell Trap"] = true,
+    ["Light Lure"] = true,
+    ["Tripwire"] = true,
+}
+local TRAP_CFG = {
+    toggleKey = 0x72,         -- F3
+    ownToggleKey = 0x73,      -- F4
+    scanInterval = 0.5,
+    enemyColor = Color3.fromRGB(255, 60, 60),
+    ownColor = Color3.fromRGB(60, 255, 90),
+    mineColor = Color3.fromRGB(60, 140, 255),
+    unknownColor = Color3.fromRGB(255, 220, 0),
+    teamByFolder = { nation_team = "Royal Nation", empire_team = "Golden Empire" },
+}
+
+local trapsEnabled = true
+local showOwnTraps = false
+
+local STATUS_POS = Vector2.new(20, 250)
+
+local function makeStatusText(y)
+    local t = Drawing.new("Text")
+    t.Size = 14
+    t.Outline = true
+    t.Center = false
+    t.Font = Drawing.Fonts.UI
+    t.Position = STATUS_POS + Vector2.new(0, y)
+    t.Visible = true
+    return t
+end
+
+local trapStatus = makeStatusText(0)
+local ownStatus = makeStatusText(18)
+
+local function refreshTrapStatus()
+    trapStatus.Text = "[F3] Traps: " .. (trapsEnabled and "ON" or "OFF")
+    trapStatus.Color = trapsEnabled and Color3.fromRGB(60, 255, 90) or Color3.fromRGB(255, 90, 90)
+    ownStatus.Text = "[F4] Own Traps: " .. (showOwnTraps and "ON" or "OFF")
+    if not trapsEnabled then
+        ownStatus.Color = Color3.fromRGB(150, 150, 150)
+    else
+        ownStatus.Color = showOwnTraps and Color3.fromRGB(60, 255, 90) or Color3.fromRGB(255, 90, 90)
+    end
+end
+refreshTrapStatus()
+local trapEntries = {}   -- model -> entry
+
+local function trapTeamOf(model)
+    local ok, name = pcall(function()
+        local t = model:FindFirstChild("team")
+        if not t then return nil end
+        local v = t.Value
+        if type(v) == "string" then return v end
+        return v.Name
+    end)
+    if ok then return name end
+    return nil
+end
+
+local function trapOwnerOf(model)
+    local ok, name = pcall(function()
+        local o = model:FindFirstChild("owner")
+        if not o then return nil end
+        local v = o.Value
+        if type(v) == "string" then return v end
+        return v.Name
+    end)
+    if ok then return name end
+    return nil
+end
+
+local function ownTeamName()
+    if currentTeam and TRAP_CFG.teamByFolder[currentTeam] then
+        return TRAP_CFG.teamByFolder[currentTeam]
+    end
+    local ok, n = pcall(function() return Players.LocalPlayer.Team.Name end)
+    if ok then return n end
+    return nil
+end
+
+local function newTrapEntry(model)
+    local label = Drawing.new("Text")
+    label.Size = 14
+    label.Outline = true
+    label.Center = true
+    label.Font = Drawing.Fonts.UI
+    label.Visible = false
+
+    local box = Drawing.new("Square")
+    box.Filled = false
+    box.Thickness = 2
+    box.Visible = false
+
+    local line = nil
+    pcall(function()
+        line = Drawing.new("Line")
+        line.Thickness = 2
+        line.Visible = false
+    end)
+
+    return { model = model, isWire = (model.Name == "Tripwire"), label = label, box = box, line = line, team = nil, missed = 0 }
+end
+
+local function hideTrap(e)
+    e.label.Visible = false
+    e.box.Visible = false
+    if e.line then e.line.Visible = false end
+end
+
+local function removeTrap(model)
+    local e = trapEntries[model]
+    if not e then return end
+    pcall(function() e.label:Remove() end)
+    pcall(function() e.box:Remove() end)
+    if e.line then pcall(function() e.line:Remove() end) end
+    trapEntries[model] = nil
+end
+
+local function scanTraps()
+    local folder = Workspace:FindFirstChild("constructions")
+    local seen = {}
+    if folder then
+        for _, m in ipairs(folder:GetChildren()) do
+            if TRAPS[m.Name] then
+                seen[m] = true
+                local e = trapEntries[m]
+                if not e then
+                    e = newTrapEntry(m)
+                    trapEntries[m] = e
+                end
+                e.team = trapTeamOf(m)
+                e.owner = trapOwnerOf(m)
+            end
+        end
+    end
+    for m, _ in pairs(trapEntries) do
+        if not seen[m] then removeTrap(m) end
+    end
+end
+
+local PART_CLASSES = {
+    Part = true, MeshPart = true, UnionOperation = true, WedgePart = true,
+    CornerWedgePart = true, TrussPart = true, SpawnLocation = true, Seat = true,
+}
+
+local function trapPart(e)
+    local m = e.model
+    if e.isWire then
+        return m:FindFirstChild("connector") or m:FindFirstChild("connector", true)
+    end
+    if PART_CLASSES[m.ClassName] then return m end
+
+    -- models: use the largest part inside as the anchor point
+    local best, bestVol = nil, -1
+    for _, d in ipairs(m:GetDescendants()) do
+        if PART_CLASSES[d.ClassName] then
+            local ok, vol = pcall(function()
+                local sz = d.Size
+                return sz.X * sz.Y * sz.Z
+            end)
+            if ok and vol and vol > bestVol then
+                best, bestVol = d, vol
+            end
+        end
+    end
+    return best
+end
+
+-- two world-space ends of a long thin part
+local function wireEnds(part)
+    local pos = part.Position
+    local size = part.Size
+    local longest, axis = size.X, "X"
+    if size.Y > longest then longest, axis = size.Y, "Y" end
+    if size.Z > longest then longest, axis = size.Z, "Z" end
+    local dir
+    local okc, cf = pcall(function() return part.CFrame end)
+    if okc and cf then
+        local okv, v = pcall(function()
+            if axis == "X" then return cf.RightVector end
+            if axis == "Y" then return cf.UpVector end
+            return cf.LookVector
+        end)
+        if okv and v then dir = v end
+    end
+    if not dir then
+        if axis == "X" then dir = Vector3.new(1, 0, 0)
+        elseif axis == "Y" then dir = Vector3.new(0, 1, 0)
+        else dir = Vector3.new(0, 0, 1) end
+    end
+    local half = longest / 2
+    return pos + dir * half, pos - dir * half
+end
+
+local lastTrapScan = 0
+local lastTrapToggle = false
+local lastOwnToggle = false
+local trapPlayerPos = nil
+
+local function updateTraps()
+    local down = false
+    pcall(function() down = iskeypressed(TRAP_CFG.toggleKey) end)
+    if down and not lastTrapToggle then
+        trapsEnabled = not trapsEnabled
+        if not trapsEnabled then
+            for _, e in pairs(trapEntries) do hideTrap(e) end
+        end
+    end
+    lastTrapToggle = down
+
+    local down2 = false
+    pcall(function() down2 = iskeypressed(TRAP_CFG.ownToggleKey) end)
+    if down2 and not lastOwnToggle then
+        showOwnTraps = not showOwnTraps
+    end
+    lastOwnToggle = down2
+
+    refreshTrapStatus()
+
+    if not trapsEnabled then return end
+
+    local now = os.clock()
+    if now - lastTrapScan >= TRAP_CFG.scanInterval then
+        lastTrapScan = now
+        pcall(scanTraps)
+    end
+
+    pcall(function()
+        local root = currentModel and currentModel:FindFirstChild("HumanoidRootPart")
+        if root then trapPlayerPos = root.Position end
+    end)
+
+    local own = ownTeamName()
+
+    for model, e in pairs(trapEntries) do
+        local ok = pcall(function()
+            if not model.Parent then hideTrap(e) return end
+
+            local isMine = (e.owner ~= nil and CONFIG.targetName ~= nil and e.owner == CONFIG.targetName)
+            local isOwn = isMine or (own ~= nil and e.team == own)
+            if isOwn and not showOwnTraps then hideTrap(e) return end
+
+            local color = TRAP_CFG.enemyColor
+            if isMine then color = TRAP_CFG.mineColor
+            elseif isOwn then color = TRAP_CFG.ownColor
+            elseif e.team == nil then color = TRAP_CFG.unknownColor end
+
+            local part = trapPart(e)
+            if not part then hideTrap(e) return end
+
+            local pos = part.Position
+            local dist = trapPlayerPos and (pos - trapPlayerPos).Magnitude or nil
+            local suffix = dist and (" [" .. tostring(math.floor(dist)) .. "]") or ""
+
+            if e.isWire and e.line then
+                local a, b = wireEnds(part)
+                local sa, onA = WorldToScreen(a)
+                local sb, onB = WorldToScreen(b)
+                if onA and onB then
+                    e.line.From = sa
+                    e.line.To = sb
+                    e.line.Color = color
+                    e.line.Visible = true
+                    e.label.Text = "Tripwire" .. suffix
+                    e.label.Color = color
+                    e.label.Position = Vector2.new((sa.X + sb.X) / 2, (sa.Y + sb.Y) / 2 - 16)
+                    e.label.Visible = true
+                else
+                    hideTrap(e)
+                end
+                e.box.Visible = false
+                return
+            end
+
+            local sp, on = WorldToScreen(pos)
+            if not on then hideTrap(e) return end
+
+            e.box.Color = color
+            e.box.Size = Vector2.new(14, 14)
+            e.box.Position = Vector2.new(sp.X - 7, sp.Y - 7)
+            e.box.Visible = true
+            e.label.Text = model.Name .. suffix
+            e.label.Color = color
+            e.label.Position = Vector2.new(sp.X, sp.Y - 24)
+            e.label.Visible = true
+            if e.line then e.line.Visible = false end
+        end)
+        if not ok then hideTrap(e) end
+    end
+end
+
+spawn(function()
+    while true do
+        wait(1 / 75)
+        pcall(updateTraps)
+    end
+end)
+
+-- ===========================
 -- MAIN LOOP
 -- ===========================
 print("Status overlay running (auto-detect player, F2 to toggle)")
