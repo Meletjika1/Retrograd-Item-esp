@@ -41,8 +41,9 @@ local CHEMS = {
     sickness = "Pox",
     tric     = "Tricordazine",
     per      = "Peridaxon",
+    inap     = "Inaprovaline",
 }
-local CHEM_ORDER = { "bic", "syn", "mep", "hyd", "hal", "ama", "sickness", "tric", "per" }
+local CHEM_ORDER = { "bic", "syn", "mep", "hyd", "hal", "ama", "sickness", "tric", "per", "inap" }
 local CHEMS_FOLDER = "chems"
 
 -- ===========================
